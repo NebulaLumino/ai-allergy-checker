@@ -1,41 +1,52 @@
 import { NextRequest, NextResponse } from "next/server";
-import OpenAI from "openai";
-
-const client = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-  baseURL: "https://api.deepseek.com/v1",
-});
 
 export async function POST(req: NextRequest) {
   try {
-    const { dishList, allergies, severityLevels, crossContaminationTolerance, diningContext, ingredientBrands } = await req.json();
+    const body = await req.json();
+    const { ingredients, allergies } = body;
 
-    const response = await client.chat.completions.create({
-      model: "deepseek-chat",
-      messages: [
-        {
-          role: "system",
-          content: `You are an expert food safety specialist and allergen analyst. Generate a comprehensive allergen risk report including: allergen risk report per dish with severity rating (Low/Medium/High/Critical), safe alternatives per allergen, cross-contamination precautions, substitutions for high-risk ingredients, emergency protocol notes, and kid-friendly/elderly safety flags. Format with markdown headers, color-coded severity indicators, and clear warnings.`,
-        },
-        {
-          role: "user",
-          content: `Analyze recipes/dishes for allergen safety:
-- Recipe or Dish List: ${dishList}
-- Known Allergies and Severity Levels: ${allergies}
-- Cross-Contamination Tolerance: ${crossContaminationTolerance}
-- Dining Context: ${diningContext}
-- Ingredient Brands Available: ${ingredientBrands}
+    if (!ingredients) {
+      return NextResponse.json({ error: "Ingredients list is required" }, { status: 400 });
+    }
 
-Please provide: per-dish allergen risk report with severity ratings, safe alternatives, cross-contamination precautions, substitutions, emergency protocols, and safety flags for vulnerable groups.`,
-        },
-      ],
-      temperature: 0.5,
-      max_tokens: 3000,
+    const { OpenAI } = await import("openai");
+    const client = new OpenAI({
+      baseURL: "https://api.deepseek.com/v1",
+      apiKey: process.env.OPENAI_API_KEY,
     });
 
-    return NextResponse.json({ result: response.choices[0].message.content });
+    const prompt = `You are an expert allergen safety specialist and food scientist. Analyze the following recipe/ingredients for allergens:
+
+**Recipe / Ingredients:** ${ingredients}
+**Known Allergies / Sensitivities:** ${allergies || "Specify allergens of concern"}
+
+Please provide a comprehensive allergy safety report including:
+1. CLEAR verdict: SAFE / CAUTION / UNSAFE for the specified allergens
+2. Identified allergen risks (which ingredients contain or may contain the allergens)
+3. Cross-contamination warnings (facility warnings, "may contain" risks)
+4. Hidden allergen sources (e.g., soy in Worcestershire, milk in some bread coatings, etc.)
+5. Severity assessment (mild reaction possible / anaphylaxis risk)
+6. Safe ingredient swaps if allergens are found
+7. Recommended next steps before cooking
+
+Be thorough, clear, and err on the side of caution. Safety first.`;
+
+    const completion = await client.chat.completions.create({
+      model: "deepseek-chat",
+      messages: [
+        { role: "system", content: "You are an expert allergen safety specialist and food scientist with deep knowledge of hidden allergens, cross-contamination risks, and food labeling regulations." },
+        { role: "user", content: prompt },
+      ],
+      temperature: 0.3,
+      max_tokens: 2000,
+    });
+
+    const result = completion.choices[0]?.message?.content || "No analysis generated.";
+
+    return NextResponse.json({ result });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "Unknown error";
+    console.error("Generate error:", error);
+    const message = error instanceof Error ? error.message : "Generation failed";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
